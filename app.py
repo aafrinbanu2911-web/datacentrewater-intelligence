@@ -201,25 +201,62 @@ def get_priority_color(priority):
 # ==================================================
 
 # Add district colours to GeoJSON
+
+
+# ==================================================
+# 5. PREPARE MAP DATA
+# ==================================================
+
+# Standardise district names so the GeoJSON and CGWB
+# datasets can be matched correctly.
+
+district_aliases = {
+    "kallakurichchi": "kallakurichi",
+    "sivagangai": "sivaganga",
+    "tiruvallur": "thiruvallur",
+    "thoothukudi": "tuticorin",
+    "kancheepuram": "kanchipuram"
+}
+
+def normalise_district(name):
+    name = str(name).strip().lower()
+    return district_aliases.get(name, name)
+
+
+# Create a lookup from the CGWB groundwater dataset.
+groundwater_lookup = {}
+
+for _, row in groundwater.iterrows():
+    key = normalise_district(row["district"])
+    groundwater_lookup[key] = row.get("extraction_stage_pct")
+
+
+# Attach CGWB extraction-stage values to GeoJSON features.
 for feature in geojson["features"]:
 
     properties = feature.get("properties", {})
 
-    stage = properties.get("extraction_stage_pct")
+    district_name = properties.get("dtname", "")
+
+    key = normalise_district(district_name)
+
+    stage = groundwater_lookup.get(key)
 
     try:
-        stage = float(stage) if stage is not None else None
+        stage = float(stage) if pd.notna(stage) else float("nan")
     except (TypeError, ValueError):
-        stage = None
+        stage = float("nan")
 
-    properties["map_color"] = get_pressure_color(
-        stage if stage is not None else float("nan")
+    properties["extraction_stage_pct"] = (
+        stage if pd.notna(stage) else None
     )
+
+    properties["map_color"] = get_pressure_color(stage)
 
     feature["properties"] = properties
 
 
-# Prepare facility map data
+# Prepare facility map data.
 map_facilities = facilities.dropna(
     subset=["latitude", "longitude"]
 ).copy()
@@ -227,6 +264,22 @@ map_facilities = facilities.dropna(
 map_facilities["priority_color"] = map_facilities[
     "investigation_priority"
 ].apply(get_priority_color)
+
+
+# Report map data availability.
+st.sidebar.caption(
+    f"Districts mapped: {sum(
+        1 for feature in geojson['features']
+        if feature['properties'].get('extraction_stage_pct') is not None
+    )} / {len(geojson['features'])}"
+)
+
+st.sidebar.caption(
+    f"Facility coordinates available: {len(map_facilities)} / {len(facilities)}"
+)
+
+
+
 
 
 # ==================================================
@@ -247,7 +300,8 @@ page = st.sidebar.radio(
         "Facility Screening",
         "Compare Locations",
         "Methodology"
-    ]
+    ],
+    index=1
 )
 
 st.sidebar.divider()
